@@ -2,20 +2,7 @@ using SmartX.Api.Models;
 
 namespace SmartX.Api.Services;
 
-/// <summary>
-/// PART 2 - REAL-TIME PROCESSING ENGINE.
-///
-/// Data structures used (and why):
-///   Queue&lt;T&gt;                       _fifo           standard telemetry, First-In-First-Out
-///   PriorityQueue&lt;T,(int,long)&gt;    _critical       critical alerts bypass the FIFO queue
-///   Stack&lt;T&gt;                       _commandStack   manual override history -> "Undo"
-///   Dictionary&lt;string,...&gt;         _live           live device state, O(1) lookup by MAC
-///   SortedDictionary&lt;DateTimeOffset,...&gt; _history  per-device log ordered by timestamp
-///   HashSet&lt;string&gt;                _activeErrors / _disconnected   unique error states, no duplicate alerts
-///   TelemetryRingBuffer&lt;T&gt;         _alertLog / _processedLog      bounded logs (custom collection)
-///
-/// All shared state is guarded by one lock (_gate); every public method takes it.
-/// </summary>
+
 public class StreamEngine
 {
     private const int MaxHistoryPerDevice = 600;
@@ -58,9 +45,7 @@ public class StreamEngine
         }
     }
 
-    // ------------------------------------------------------------------------------------------
-    // Classification (thresholds per sensor category)
-    // ------------------------------------------------------------------------------------------
+    
 
     public static (DeviceStatus Status, string Message) Classify(SensorCategory category, double value)
     {
@@ -82,7 +67,6 @@ public class StreamEngine
         return (DeviceStatus.Normal, "Within expected range");
     }
 
-    /// <summary>How far past the critical threshold a value is; larger = more urgent.</summary>
     private static int UrgencyScore(SensorCategory category, double value)
     {
         double score = category switch
@@ -95,10 +79,6 @@ public class StreamEngine
         return (int)Math.Clamp(score, 0, 1000);
     }
 
-    // ------------------------------------------------------------------------------------------
-    // Ingestion: packets are queued (not processed inline) so the API stays responsive.
-    // The overloads keep TelemetryPacket<T> generic AND avoid boxing the value type.
-    // ------------------------------------------------------------------------------------------
 
     public SubmitResult Submit(TelemetryPacket<float> packet) =>
         Submit(packet.DeviceId, packet.Value, ReadingType.Float);
@@ -142,7 +122,6 @@ public class StreamEngine
         }
     }
 
-    /// <summary>Drains up to <paramref name="max"/> packets. Critical packets are always served first.</summary>
     public int ProcessPending(int max)
     {
         var processed = 0;

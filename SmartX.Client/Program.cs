@@ -6,8 +6,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
-// The API base URL. Override via appsettings.json ("SmartXApi:BaseUrl") if the
-// API is hosted somewhere other than the default local port.
+
 var apiBaseUrl = builder.Configuration["SmartXApi:BaseUrl"] ?? "http://localhost:5080";
 
 builder.Services.AddHttpClient<SmartXApiClient>(client =>

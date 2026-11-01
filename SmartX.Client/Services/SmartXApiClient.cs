@@ -4,10 +4,7 @@ using SmartX.Client.Models;
 
 namespace SmartX.Client.Services;
 
-/// <summary>
-/// Typed HttpClient wrapper the Blazor dashboard uses to talk to the SmartX.Api gateway.
-/// Every call is asynchronous so the UI thread is never blocked.
-/// </summary>
+
 public class SmartXApiClient
 {
     private readonly HttpClient _http;
@@ -16,8 +13,7 @@ public class SmartXApiClient
     {
         _http = http;
 
-        // The address the BROWSER can reach (used for download links). Inside Docker the client
-        // talks to http://smartx-api:5080 but the user's browser must use http://localhost:5080.
+        
         var publicUrl = configuration["SmartXApi:PublicUrl"];
         PublicBaseUrl = string.IsNullOrWhiteSpace(publicUrl)
             ? (http.BaseAddress?.ToString() ?? "http://localhost:5080/")
@@ -27,7 +23,6 @@ public class SmartXApiClient
 
     public string PublicBaseUrl { get; }
 
-    // ------------------------------------------------------------------ Part 1
 
     public async Task<bool> IsApiOnlineAsync()
     {

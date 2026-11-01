@@ -2,11 +2,7 @@ using SmartX.Client.Models;
 
 namespace SmartX.Client.Services;
 
-/// <summary>
-/// Simulated ESP32 fleet. Every tick it asks the API which devices exist and then POSTs one
-/// batch of telemetry back to the API exactly like real devices would. Scoped (per circuit), so
-/// it keeps running while the operator navigates between modules.
-/// </summary>
+
 public class SimulatorService : IDisposable
 {
     private readonly SmartXApiClient _api;
@@ -28,7 +24,6 @@ public class SimulatorService : IDisposable
     public int TickCount { get; private set; }
     public string? LastError { get; private set; }
 
-    /// <summary>Raised from a background thread; subscribers must marshal with InvokeAsync.</summary>
     public event Action? Changed;
 
     public bool IsMuted(string mac)
@@ -68,7 +63,6 @@ public class SimulatorService : IDisposable
         else Start();
     }
 
-    /// <summary>Silence one node so it stops sending packets (simulates a hardware dropout).</summary>
     public void ToggleMute(string mac)
     {
         lock (_gate)
@@ -144,7 +138,6 @@ public class SimulatorService : IDisposable
         }
     }
 
-    // Called with _gate held. Anomalies last four ticks so they are readable on screen.
     private string? CurrentAnomaly(string mac)
     {
         if (_anomalies.TryGetValue(mac, out var active))
@@ -164,9 +157,7 @@ public class SimulatorService : IDisposable
         return null;
     }
 
-    // ----------------------------------------------------------------------- manual test tools
 
-    /// <summary>One critical packet, sent to the API like a faulty device would.</summary>
     public async Task<string> FireCriticalAsync(DeviceViewDto device)
     {
         if (device.Category == "Environmental")
@@ -184,10 +175,7 @@ public class SimulatorService : IDisposable
         return $"{device.Name} is an actuator: it has no critical range.";
     }
 
-    /// <summary>
-    /// Sends one batch of normal packets with a single critical packet at the very END. Watch the
-    /// "Processing order" panel: the critical packet is processed first even though it arrived last.
-    /// </summary>
+    
     public async Task<string> SendBurstAsync(IReadOnlyList<DeviceViewDto> devices, int count)
     {
         var sensors = devices.Where(d => !d.IsActuator).ToList();

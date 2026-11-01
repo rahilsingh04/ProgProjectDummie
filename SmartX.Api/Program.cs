@@ -19,8 +19,7 @@ var app = builder.Build();
 
 app.UseCors("SmartXClient");
 
-// Encrypted attachments live OUTSIDE wwwroot: they are never reachable as static files,
-// only through the decrypting download endpoint below.
+
 var secureUploadsRoot = Path.Combine(app.Environment.ContentRootPath, "SecureUploads");
 Directory.CreateDirectory(secureUploadsRoot);
 
@@ -33,9 +32,7 @@ app.MapGet("/api/health", () => Results.Ok(new
     utc = DateTimeOffset.UtcNow
 }));
 
-// ---------------------------------------------------------------------------
-// PART 1 - Sensor registration (recursive deployment-path validation)
-// ---------------------------------------------------------------------------
+
 app.MapGet("/api/sensors", (TelemetryStore store) => Results.Ok(store.Sensors));
 
 app.MapGet("/api/facility-tree", (TelemetryStore store) => Results.Ok(store.FacilityTree));
@@ -63,11 +60,7 @@ app.MapPost("/api/sensors", (SensorRegistrationRequest req, TelemetryStore store
         : Results.BadRequest(new { message });
 });
 
-// ---------------------------------------------------------------------------
-// Telemetry ingestion. Devices POST packets; the API only QUEUES them (Queue<T> for normal
-// traffic, PriorityQueue for critical readings) and a background worker processes them.
-// One endpoint per closed generic type: TelemetryPacket<float|int|bool>, no boxing.
-// ---------------------------------------------------------------------------
+
 app.MapPost("/api/telemetry/float", (TelemetryIngestRequest<float> req, StreamEngine engine) =>
 {
     var packet = new TelemetryPacket<float> { DeviceId = req.DeviceId, Type = ReadingType.Float, Value = req.Value };
@@ -86,7 +79,6 @@ app.MapPost("/api/telemetry/bool", (TelemetryIngestRequest<bool> req, StreamEngi
     return Results.Ok(engine.Submit(packet));
 });
 
-// Gateway-style batch upload: many packets in one request, each classified individually.
 app.MapPost("/api/telemetry/batch", (List<BatchItem> items, StreamEngine engine) =>
 {
     var queued = 0;
@@ -146,9 +138,7 @@ app.MapGet("/api/telemetry/aggregate", (string deviceA, string deviceB, Telemetr
     return Results.Ok(new { a, b, combined, delta, aIsGreater });
 });
 
-// ---------------------------------------------------------------------------
-// PART 2 - Real-time command stream
-// ---------------------------------------------------------------------------
+
 app.MapGet("/api/stream/stats", (StreamEngine engine) => Results.Ok(engine.GetStats()));
 
 app.MapGet("/api/stream/devices", (StreamEngine engine, string? q, string? category, string? state) =>

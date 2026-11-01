@@ -2,10 +2,7 @@ using System.Security.Cryptography;
 
 namespace SmartX.Api.Services;
 
-/// <summary>
-/// Encrypts every uploaded config file / photo / log with AES-256 before it touches disk.
-/// A random IV is generated per file and stored in the first 16 bytes of the file.
-/// </summary>
+
 public class FileEncryptionService
 {
     private const int IvLengthBytes = 16;

@@ -2,20 +2,7 @@ using SmartX.Api.Models;
 
 namespace SmartX.Api.Services;
 
-/// <summary>
-/// PREDICTIVE ACTION ENGINE (pattern analysis).
-///
-/// Every alert, search and manual command is turned into a small text "token":
-///     alert:Moisture Sensor B     search:pump a     cmd:Pump A:On
-/// The engine keeps a first-order Markov chain over these tokens: for each token it counts
-/// which token came NEXT (Dictionary&lt;string, Dictionary&lt;string,int&gt;&gt;). That is exactly the
-/// pattern "operators search for Pump A right after Moisture Sensor B drops".
-///
-/// Predict() takes the tokens that describe the CURRENT situation (e.g. the alerts that are
-/// active right now) and returns the most likely follow-up commands/searches with a
-/// confidence = count / total transitions from that token. The dashboard shows these as
-/// "Suggested Actions" before the operator has searched for anything.
-/// </summary>
+
 public class ActionEngine
 {
     private readonly object _gate = new();
@@ -29,7 +16,6 @@ public class ActionEngine
         SeedHistoricalPatterns();
     }
 
-    /// <summary>Records one event token and learns the transition from the previous token.</summary>
     public void Record(string token)
     {
         if (string.IsNullOrWhiteSpace(token)) return;
@@ -68,7 +54,6 @@ public class ActionEngine
         }
     }
 
-    /// <summary>Most likely user actions given the context tokens (only cmd:/search: follow-ups).</summary>
     public List<Prediction> Predict(IEnumerable<string> contextTokens, int max)
     {
         lock (_gate)
@@ -113,10 +98,7 @@ public class ActionEngine
         next[to] = next.TryGetValue(to, out var count) ? count + 1 : 1;
     }
 
-    /// <summary>
-    /// Mock operator history so the engine has patterns to work with on first launch
-    /// (the brief allows simulated data). Real activity keeps adding to these counts.
-    /// </summary>
+    
     private void SeedHistoricalPatterns()
     {
         for (var i = 0; i < 4; i++) Bump("alert:Moisture Sensor B", "search:pump a");

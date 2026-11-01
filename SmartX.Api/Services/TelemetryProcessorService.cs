@@ -1,10 +1,6 @@
 namespace SmartX.Api.Services;
 
-/// <summary>
-/// Background worker that drains the telemetry queues. Packets are processed in small batches
-/// every 100 ms, so a burst of packets visibly waits in the FIFO queue while a critical alert
-/// (priority queue) is served first.
-/// </summary>
+
 public class TelemetryProcessorService : BackgroundService
 {
     private const int BatchSize = 10;

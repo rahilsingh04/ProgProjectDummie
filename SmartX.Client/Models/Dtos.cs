@@ -1,7 +1,5 @@
 namespace SmartX.Client.Models;
 
-// Client-side mirrors of the API's models. Kept deliberately independent of the SmartX.Api
-// project (no project reference) so the dashboard is a genuine HTTP client of the API.
 
 public enum SensorCategory
 {
@@ -53,7 +51,6 @@ public record SensorRegistrationRequest(string MacAddress, string Location, Sens
 
 public record TelemetryIngestRequest<T>(string DeviceId, T Value);
 
-// ------------------------------- Part 2 DTOs -------------------------------
 
 public record BatchItemDto(string DeviceId, double Value, string Type);
 

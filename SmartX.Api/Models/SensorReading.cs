@@ -1,19 +1,6 @@
 namespace SmartX.Api.Models;
 
-/// <summary>
-/// OPERATOR OVERLOADING REQUIREMENT.
-///
-/// SensorReading is a lightweight, immutable value used for numeric telemetry
-/// (e.g. a smart meter's wattage, a tank's litres-per-minute flow). Overloading
-/// +, -, ==, != and the comparison operators lets application/business code read
-/// like the domain it models, e.g.:
-///
-///   var combinedLoad = meter1 + meter2;      // aggregate load of two smart meters
-///   var delta        = readingNow - readingPrevious;  // change since last poll
-///   if (combinedLoad > threshold) { ... }    // direct comparison, no .Value access
-///
-/// instead of manually unwrapping .Value on every call site.
-/// </summary>
+
 public readonly struct SensorReading : IEquatable<SensorReading>, IComparable<SensorReading>
 {
     public string DeviceId { get; }
@@ -28,12 +15,9 @@ public readonly struct SensorReading : IEquatable<SensorReading>, IComparable<Se
         Unit = unit;
         CapturedAt = capturedAt ?? DateTimeOffset.UtcNow;
     }
-
-    /// <summary>Aggregate two readings, e.g. Meter3 = Meter1 + Meter2.</summary>
     public static SensorReading operator +(SensorReading a, SensorReading b)
         => new($"{a.DeviceId}+{b.DeviceId}", a.Value + b.Value, a.Unit);
 
-    /// <summary>Delta between two readings, e.g. usage this interval = now - previous.</summary>
     public static SensorReading operator -(SensorReading a, SensorReading b)
         => new($"{a.DeviceId}-{b.DeviceId}", a.Value - b.Value, a.Unit);
 

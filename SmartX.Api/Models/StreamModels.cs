@@ -9,10 +9,7 @@ public enum DeviceStatus
     Disconnected = 4
 }
 
-/// <summary>
-/// One telemetry packet waiting in the processing pipeline. A readonly record struct keeps
-/// the queues free of per-packet heap allocations (same reasoning as TelemetryPacket&lt;T&gt;).
-/// </summary>
+
 public readonly record struct TelemetryEnvelope(
     long Sequence,
     string DeviceId,
@@ -22,10 +19,8 @@ public readonly record struct TelemetryEnvelope(
     bool IsCritical,
     int Priority);
 
-/// <summary>What the API tells a device after it submits a packet.</summary>
 public record SubmitResult(long Sequence, bool Critical, int FifoDepth, int PriorityDepth);
 
-/// <summary>Live state of one device, stored in a Dictionary keyed by MAC for O(1) lookup.</summary>
 public class DeviceLiveState
 {
     public required string Mac { get; init; }
@@ -35,13 +30,11 @@ public class DeviceLiveState
     public DeviceStatus Status { get; set; } = DeviceStatus.Unknown;
     public string StatusMessage { get; set; } = "Awaiting first packet";
 
-    /// <summary>True once a real (non-seed) packet has arrived; only then is the watchdog active.</summary>
     public bool HasLivePacket { get; set; }
 
     public long PacketCount { get; set; }
 }
 
-/// <summary>JSON-friendly snapshot of a device for the dashboard.</summary>
 public class DeviceView
 {
     public string Mac { get; set; } = "";
@@ -77,10 +70,8 @@ public class AlertRecord
     public double Value { get; set; }
     public DateTimeOffset RaisedAt { get; set; }
 
-    /// <summary>"PRIORITY" (came through the priority queue), "WATCHDOG" or "DEVICE-REPORT".</summary>
     public string Lane { get; set; } = "";
 
-    /// <summary>How many packets were waiting in the FIFO queue that this alert jumped ahead of.</summary>
     public int BypassedQueueDepth { get; set; }
 }
 
@@ -159,10 +150,8 @@ public class Insight
     public string Severity { get; set; } = "Info";
     public string? TargetMac { get; set; }
 
-    /// <summary>"On", "Off" or "Toggle" when the insight can be applied as a command.</summary>
     public string? Action { get; set; }
 
-    /// <summary>Text to drop into the search box when the insight is a predicted search.</summary>
     public string? SearchText { get; set; }
 }
 

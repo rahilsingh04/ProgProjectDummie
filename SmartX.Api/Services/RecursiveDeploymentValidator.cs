@@ -2,16 +2,7 @@ using SmartX.Api.Models;
 
 namespace SmartX.Api.Services;
 
-/// <summary>
-/// RECURSION REQUIREMENT (algorithm side).
-///
-/// Validates that a sensor's dotted DeploymentPath (e.g. "Facility A/Zone 1/Sub-Zone B")
-/// is a legal, already-configured path through the facility's deployment tree, by
-/// recursively descending one path segment per call. This mirrors how the physical
-/// mesh is actually structured (a facility contains zones, a zone contains
-/// sub-zones, a sub-zone contains nodes) and lets us validate arbitrarily deep
-/// nesting without hard-coding a fixed number of tiers.
-/// </summary>
+
 public class RecursiveDeploymentValidator
 {
     private readonly DeploymentNode _root;
@@ -21,10 +12,7 @@ public class RecursiveDeploymentValidator
         _root = root;
     }
 
-    /// <summary>
-    /// Entry point: splits "Facility A/Zone 1/Sub-Zone B" into segments and
-    /// recursively validates them against the configured tree.
-    /// </summary>
+   
     public bool IsValidPath(string deploymentPath, out string message)
     {
         if (string.IsNullOrWhiteSpace(deploymentPath))
@@ -52,15 +40,9 @@ public class RecursiveDeploymentValidator
         return ValidateRecursive(_root, segments, depth: 1, out message);
     }
 
-    /// <summary>
-    /// The recursive step: given we are currently positioned at <paramref name="currentNode"/>
-    /// (already matched at index depth-1), confirm the next path segment exists as a
-    /// child and recurse into it. The base case is reached once every segment has
-    /// been consumed.
-    /// </summary>
+    
     private bool ValidateRecursive(DeploymentNode currentNode, string[] segments, int depth, out string message)
     {
-        // BASE CASE: every segment has been matched down the tree - success.
         if (depth == segments.Length)
         {
             message = $"Path valid: node safely configured within {string.Join(" -> ", segments.Reverse())}.";
@@ -81,11 +63,7 @@ public class RecursiveDeploymentValidator
         return ValidateRecursive(child, segments, depth + 1, out message);
     }
 
-    /// <summary>
-    /// Convenience factory building the default demo facility tree used to seed
-    /// the simulation: Facility A -> Zone 1 -> Sub-Zone A / Sub-Zone B,
-    /// Facility A -> Zone 2 -> Sub-Zone C.
-    /// </summary>
+    
     public static DeploymentNode BuildDefaultFacilityTree() => new()
     {
         Name = "Facility A",
