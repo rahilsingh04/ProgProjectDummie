@@ -1,0 +1,494 @@
+@page "/network-topology"
+@using System.Globalization
+@inject SmartXApiClient Api
+@inject UiState Ui
+@implements IDisposable
+
+<PageTitle>Network Topology &amp; Mesh Routing</PageTitle>
+
+<h1>Network Topology &amp; Mesh Routing</h1>
+<p class="lead">The mesh is a <code>graph</code>: nodes are the ESP32 sensors, links are wireless connections.
+<strong>BFS</strong> finds what is still connected, <strong>Prim / Kruskal</strong> find the cheapest set of links to route
+telemetry, and an <strong>AVL tree</strong> answers historical time-range queries.</p>
+
+<section class="panel">
+    <div class="panel-header-row">
+        <h2>Live Mesh</h2>
+        <div class="cmd-row">
+            <span class="muted-small">Spanning tree:</span>
+            <button class="btn-small @(Ui.MeshAlgorithm == "Prim" ? "active" : "")" @onclick='() => SetAlgorithm("Prim")'>Prim</button>
+            <button class="btn-small @(Ui.MeshAlgorithm == "Kruskal" ? "active" : "")" @onclick='() => SetAlgorithm("Kruskal")'>Kruskal</button>
+        </div>
+    </div>
+
+    <div class="stat-row">
+        <div class="stat"><div class="n">@topo.UpCount</div><div class="l">Nodes up</div></div>
+        <div class="stat @(topo.DownCount > 0 ? "hot" : "")"><div class="n">@topo.DownCount</div><div class="l">Nodes down</div></div>
+        <div class="stat @(topo.IsolatedCount > 0 ? "hot" : "")"><div class="n">@topo.IsolatedCount</div><div class="l">Isolated</div></div>
+        <div class="stat"><div class="n">@F(topo.MstTotalCost)</div><div class="l">@topo.Algorithm tree cost</div></div>
+        <div class="stat"><div class="n">@F(topo.FullMeshCost)</div><div class="l">All links cost</div></div>
+        <div class="stat"><div class="n">@F(topo.SavingsPercent)%</div><div class="l">Power saved by MST</div></div>
+        <div class="stat"><div class="n">@F(topo.PrimTotalCost) / @F(topo.KruskalTotalCost)</div><div class="l">Prim / Kruskal cost</div></div>
+    </div>
+
+    <div class="cols-3">
+        <div>
+            <svg viewBox="0 0 820 540" class="mesh-svg">
+                @foreach (var e in topo.Edges)
+                {
+                    if (!pos.TryGetValue(e.From, out var a) || !pos.TryGetValue(e.To, out var b)) { continue; }
+                    <line x1="@F(a.X)" y1="@F(a.Y)" x2="@F(b.X)" y2="@F(b.Y)" class="@EdgeClass(e)" />
+                    @((MarkupString)($"<text x=\"{F((a.X + b.X) / 2)}\" y=\"{F((a.Y + b.Y) / 2 - 3)}\" class=\"edge-label\">{F(e.Cost)}</text>"))
+                }
+                @foreach (var n in topo.Nodes)
+                {
+                    if (!pos.TryGetValue(n.Id, out var p)) { continue; }
+                    <g class="mesh-node @NodeClass(n)" @onclick="() => SelectNode(n.Id)">
+                        <circle cx="@F(p.X)" cy="@F(p.Y)" r="@(n.IsGateway ? 30 : 24)" />
+                        <text x="@F(p.X)" y="@F(p.Y + 4)" class="node-hops">@(n.IsGateway ? "GW" : (n.Hops >= 0 ? n.Hops.ToString() : "×"))</text>
+                        <text x="@F(p.X)" y="@F(p.Y + (n.IsGateway ? 46 : 40))" class="node-name">@n.Name</text>
+                    </g>
+                }
+            </svg>
+            <div class="legend">
+                <span><i class="lg up"></i> Up (number = hops from gateway)</span>
+                <span><i class="lg down"></i> Down</span>
+                <span><i class="lg isolated"></i> Isolated</span>
+                <span><i class="lg mst"></i> Spanning-tree link</span>
+                <span><i class="lg route"></i> Traced route</span>
+                <span><i class="lg dead"></i> Unusable link</span>
+            </div>
+            <p class="muted-small">Click a node to select it. The small number on each link is its power cost.</p>
+        </div>
+
+        <div>
+            <h3>Selected node</h3>
+            @if (SelectedNode is null)
+            {
+                <p class="muted-small">Click a node in the diagram.</p>
+            }
+            else
+            {
+                <p><strong>@SelectedNode.Name</strong><br />
+                    <span class="mac">@SelectedNode.Id</span><br />
+                    <span class="badge @BadgeFor(SelectedNode.Status)">@SelectedNode.Status</span>
+                    <span class="muted-small">@SelectedNode.Zone</span></p>
+                @if (!SelectedNode.IsGateway)
+                {
+                    <div class="cmd-row">
+                        <button class="btn-small" @onclick="() => TraceRoute(SelectedNode.Id)">Trace route</button>
+                        @if (SelectedNode.Status == "Down")
+                        {
+                            <button class="btn-primary" @onclick="() => SetDown(SelectedNode.Id, false)">Bring back online</button>
+                        }
+                        else
+                        {
+                            <button class="btn-danger" @onclick="() => SetDown(SelectedNode.Id, true)">Take offline</button>
+                        }
+                    </div>
+                }
+            }
+            @if (!string.IsNullOrEmpty(message))
+            {
+                <p class="@(messageOk ? "msg-ok" : "msg-error")">@message</p>
+            }
+            <h3>Device list</h3>
+            <div class="scroll-box" style="max-height:230px">
+                <table class="data-table small">
+                    <thead><tr><th>Node</th><th>Status</th><th>Hops</th></tr></thead>
+                    <tbody>
+                        @foreach (var n in topo.Nodes)
+                        {
+                            <tr class="device-row @(n.Id == Ui.MeshSelectedId ? "selected" : "")" @onclick="() => SelectNode(n.Id)">
+                                <td>@n.Name</td>
+                                <td><span class="badge @BadgeFor(n.Status)">@n.Status</span></td>
+                                <td>@(n.Hops >= 0 ? n.Hops.ToString() : "-")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    @if (topo.DownNodes.Count > 0)
+    {
+        <h3>Self-healing: where traffic hops when a node is down</h3>
+        @foreach (var d in topo.DownNodes)
+        {
+            <div class="insight Critical">
+                <div class="t">@d.Name is down</div>
+                @if (d.SuggestedHops.Count == 0)
+                {
+                    <div class="d">None of its neighbours can still reach the gateway.</div>
+                }
+                @foreach (var h in d.SuggestedHops)
+                {
+                    <div class="d">Hop via <strong>@h.Name</strong> (link @F(h.LinkCost) + onward @F(h.CostToGateway)): @string.Join(" → ", h.PathNames)</div>
+                }
+            </div>
+        }
+        @foreach (var r in topo.Rerouted)
+        {
+            <div class="insight Warning">
+                <div class="t">@r.Name was rerouted</div>
+                <div class="d">Before: @string.Join(" → ", r.OldPath)</div>
+                <div class="d">@(r.Isolated ? "Now: no route to the gateway (isolated)." : "Now: " + string.Join(" → ", r.NewPath))</div>
+            </div>
+        }
+    }
+</section>
+
+<div class="cols-2">
+    <section class="panel">
+        <h2>Route Tracker</h2>
+        <p class="hint">Type a MAC address or a device name to see the path its telemetry takes to the gateway.</p>
+        <div class="cmd-row">
+            <input placeholder="e.g. AA:BB:CC:00:00:04 or Pump A" @bind="Ui.RouteQuery" @bind:event="oninput" @onkeydown="OnRouteKey" />
+            <button class="btn-primary" @onclick="() => TraceRoute(Ui.RouteQuery)">Trace route</button>
+        </div>
+        @if (route is not null)
+        {
+            <p class="@(route.Found ? "msg-ok" : "msg-error")">@route.Message</p>
+            @if (route.Found)
+            {
+                <p>
+                    @foreach (var hop in route.MstPath)
+                    {
+                        <span class="chip">@hop.Name</span>
+                        @if (hop != route.MstPath.Last()) { <span class="muted-small">→ (@F(route.MstPath[route.MstPath.IndexOf(hop) + 1].CostFromPrevious)) →</span> }
+                    }
+                </p>
+                <p class="muted-small">Spanning-tree route cost <strong>@F(route.MstCost)</strong>.
+                    Cheapest possible route for this node alone: <strong>@F(route.ShortestCost)</strong>
+                    (@string.Join(" → ", route.ShortestPathNames)).
+                    The MST minimises the cost of the <em>whole network</em>, which can make a single node's route slightly longer than its personal best.</p>
+            }
+            @foreach (var h in route.SuggestedHops)
+            {
+                <div class="d">Hop via <strong>@h.Name</strong>: @string.Join(" → ", h.PathNames) (total @F(h.LinkCost + h.CostToGateway))</div>
+            }
+        }
+    </section>
+
+    <section class="panel">
+        <h2>Connected Devices (BFS)</h2>
+        <p class="hint">Breadth-first search from the gateway. Filter by zone or sub-zone, e.g. <code>Zone 1</code> or <code>Sub-Zone B</code>.</p>
+        <div class="cmd-row">
+            <input placeholder="Subnet / zone (blank = all)" @bind="Ui.Subnet" @bind:event="oninput" />
+            <button class="btn-primary" @onclick="RunReachability">Run BFS</button>
+        </div>
+        @if (reach is not null)
+        {
+            <p><strong>@reach.Connected.Count</strong> connected, <strong>@reach.Down.Count</strong> down,
+                <strong>@reach.Isolated.Count</strong> isolated (of @reach.TotalInScope in scope).</p>
+            <div class="scroll-box" style="max-height:200px">
+                <table class="data-table small">
+                    <thead><tr><th>Device</th><th>Zone</th><th>Hops</th><th>State</th></tr></thead>
+                    <tbody>
+                        @foreach (var c in reach.Connected)
+                        {
+                            <tr><td>@c.Name</td><td>@c.Zone</td><td>@c.Hops</td><td><span class="badge Normal">Connected</span></td></tr>
+                        }
+                        @foreach (var c in reach.Down)
+                        {
+                            <tr><td>@c.Name</td><td>@c.Zone</td><td>-</td><td><span class="badge Critical">Down</span></td></tr>
+                        }
+                        @foreach (var c in reach.Isolated)
+                        {
+                            <tr><td>@c.Name</td><td>@c.Zone</td><td>-</td><td><span class="badge Warning">Isolated</span></td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @foreach (var s in reach.Suggestions)
+            {
+                <div class="d">@s.Name is down. Hop via:
+                    @(s.SuggestedHops.Count == 0 ? "no connected neighbour" : string.Join(", ", s.SuggestedHops.Select(h => h.Name)))</div>
+            }
+        }
+    </section>
+</div>
+
+<section class="panel">
+    <h2>Historical Telemetry Log (AVL tree range query)</h2>
+    <p class="hint">Every reading is stored in a self-balancing AVL tree keyed by timestamp, so a time window is
+    found without scanning the whole history. Times are in the server's local time.</p>
+    <div class="cmd-row">
+        <select @bind="Ui.HistoryMac">
+            @foreach (var n in topo.Nodes.Where(x => !x.IsGateway))
+            {
+                <option value="@n.Id">@n.Name</option>
+            }
+        </select>
+        <label class="muted-small">From <input type="datetime-local" value="@Ui.HistoryFrom" @onchange="e => Ui.HistoryFrom = e.Value?.ToString() ?? string.Empty" /></label>
+        <label class="muted-small">To <input type="datetime-local" value="@Ui.HistoryTo" @onchange="e => Ui.HistoryTo = e.Value?.ToString() ?? string.Empty" /></label>
+        <button class="btn-primary" @onclick="QueryHistory">Query range</button>
+        <button class="btn-small" @onclick="() => QuickRange(1)">Last 1 h</button>
+        <button class="btn-small" @onclick="() => QuickRange(3)">Last 3 h</button>
+        <button class="btn-small" @onclick="() => QuickRange(8)">Last 8 h</button>
+    </div>
+
+    @if (hist is not null)
+    {
+        <div class="stat-row" style="margin-top:14px">
+            <div class="stat"><div class="n">@hist.Total</div><div class="l">Readings in range</div></div>
+            <div class="stat"><div class="n">@hist.NodesVisited</div><div class="l">Tree nodes visited</div></div>
+            <div class="stat"><div class="n">@hist.TreeSize</div><div class="l">Readings in tree</div></div>
+            <div class="stat"><div class="n">@hist.TreeHeight</div><div class="l">Tree height</div></div>
+            <div class="stat"><div class="n">@F(hist.ElapsedMicroseconds)</div><div class="l">Query time (µs)</div></div>
+            <div class="stat"><div class="n">@F(hist.Min) / @F(hist.Average) / @F(hist.Max)</div><div class="l">Min / avg / max</div></div>
+        </div>
+        @if (hist.Truncated)
+        {
+            <p class="muted-small">Showing the newest @hist.Points.Count of @hist.Total readings.</p>
+        }
+        <div class="scroll-box">
+            <table class="data-table small">
+                <thead><tr><th>Time</th><th>Value</th></tr></thead>
+                <tbody>
+                    @foreach (var pt in hist.Points.AsEnumerable().Reverse())
+                    {
+                        <tr><td>@pt.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</td><td>@pt.Value.ToString("F1")</td></tr>
+                    }
+                    @if (hist.Points.Count == 0)
+                    {
+                        <tr><td colspan="2" class="muted-small">No readings in that window.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    <h3>AVL tree vs plain list</h3>
+    <div class="cmd-row">
+        <button class="btn-small" @onclick="() => RunBenchmark(10000)">10,000 readings</button>
+        <button class="btn-small" @onclick="() => RunBenchmark(100000)">100,000 readings</button>
+        <button class="btn-small" @onclick="() => RunBenchmark(500000)">500,000 readings</button>
+        <span class="muted-small">Same 2% time window, searched both ways (average of 100 runs).</span>
+    </div>
+    @if (bench is not null)
+    {
+        <div class="stat-row" style="margin-top:14px">
+            <div class="stat"><div class="n">@bench.N.ToString("N0")</div><div class="l">Readings</div></div>
+            <div class="stat"><div class="n">@bench.AvlNodesVisited.ToString("N0")</div><div class="l">AVL nodes visited</div></div>
+            <div class="stat"><div class="n">@bench.LinearItemsScanned.ToString("N0")</div><div class="l">List items scanned</div></div>
+            <div class="stat"><div class="n">@F(bench.AvlMicroseconds)</div><div class="l">AVL µs / query</div></div>
+            <div class="stat"><div class="n">@F(bench.LinearMicroseconds)</div><div class="l">List µs / query</div></div>
+            <div class="stat"><div class="n">@F(bench.SpeedUp)×</div><div class="l">Faster</div></div>
+            <div class="stat"><div class="n">@bench.TreeHeight</div><div class="l">Tree height (log₂ n = @F(bench.Log2N))</div></div>
+        </div>
+    }
+</section>
+
+@code {
+    private MeshTopologyDto topo = new();
+    private readonly Dictionary<string, (double X, double Y)> pos = new();
+    private readonly HashSet<string> routeEdges = new(StringComparer.OrdinalIgnoreCase);
+    private RouteResultDto? route;
+    private ReachabilityDto? reach;
+    private HistoryRangeDto? hist;
+    private BenchmarkDto? bench;
+    private string message = "";
+    private bool messageOk = true;
+
+    private System.Threading.Timer? timer;
+    private int polling;
+
+    private MeshNodeDto? SelectedNode =>
+        Ui.MeshSelectedId is null ? null : topo.Nodes.FirstOrDefault(n => n.Id == Ui.MeshSelectedId);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (string.IsNullOrEmpty(Ui.HistoryFrom) || string.IsNullOrEmpty(Ui.HistoryTo))
+            SetRangeToLastHours(2);
+
+        await RefreshAsync();
+
+        timer = new System.Threading.Timer(_ => { _ = TickAsync(); }, null,
+            TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+    }
+
+    private async Task TickAsync()
+    {
+        if (Interlocked.Exchange(ref polling, 1) == 1) return;
+        try { await InvokeAsync(RefreshAsync); }
+        catch { /* circuit closed or API unavailable: try again next tick */ }
+        finally { Interlocked.Exchange(ref polling, 0); }
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            topo = await Api.GetMeshTopologyAsync(Ui.MeshAlgorithm);
+            ComputeLayout();
+
+            // Keep an open route and BFS result live, so a failure shows up straight away.
+            if (route is not null && !string.IsNullOrEmpty(route.Id))
+            {
+                route = await Api.GetRouteAsync(route.Id, Ui.MeshAlgorithm) ?? route;
+                BuildRouteEdges();
+            }
+
+            if (reach is not null)
+                reach = await Api.GetReachabilityAsync(Ui.Subnet);
+        }
+        catch (HttpRequestException)
+        {
+            message = "API unreachable - start SmartX.Api.";
+            messageOk = false;
+        }
+
+        StateHasChanged();
+    }
+
+    // Gateway in the middle, sensors spread round an ellipse (in a fixed order, so nodes never jump).
+    private void ComputeLayout()
+    {
+        pos.Clear();
+        const double cx = 410, cy = 270, rx = 330, ry = 200;
+
+        var gateway = topo.Nodes.FirstOrDefault(n => n.IsGateway);
+        if (gateway is not null) pos[gateway.Id] = (cx, cy);
+
+        var others = topo.Nodes.Where(n => !n.IsGateway)
+            .OrderBy(n => n.Id, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        for (var i = 0; i < others.Count; i++)
+        {
+            var angle = -Math.PI / 2 + 2 * Math.PI * i / Math.Max(1, others.Count);
+            pos[others[i].Id] = (cx + rx * Math.Cos(angle), cy + ry * Math.Sin(angle));
+        }
+    }
+
+    private void BuildRouteEdges()
+    {
+        routeEdges.Clear();
+        if (route is null || !route.Found) return;
+
+        for (var i = 0; i + 1 < route.MstPath.Count; i++)
+            routeEdges.Add(EdgeKey(route.MstPath[i].Id, route.MstPath[i + 1].Id));
+    }
+
+    private static string EdgeKey(string a, string b) =>
+        string.Compare(a, b, StringComparison.OrdinalIgnoreCase) < 0 ? $"{a}|{b}" : $"{b}|{a}";
+
+    private static string F(double value) => value.ToString("0.#", CultureInfo.InvariantCulture);
+
+    private string EdgeClass(MeshEdgeDto e)
+    {
+        if (routeEdges.Contains(EdgeKey(e.From, e.To))) return "edge route";
+        if (!e.Active) return "edge dead";
+        return e.InMst ? "edge mst" : "edge";
+    }
+
+    private static string NodeClass(MeshNodeDto n) => n.Status.ToLowerInvariant();
+
+    private static string BadgeFor(string status) => status switch
+    {
+        "Up" => "Normal",
+        "Gateway" => "Normal",
+        "Down" => "Critical",
+        "Isolated" => "Warning",
+        _ => "Unknown"
+    };
+
+    // ------------------------------------------------------------------------ actions
+
+    private async Task SetAlgorithm(string algorithm)
+    {
+        Ui.MeshAlgorithm = algorithm;
+        await RefreshAsync();
+    }
+
+    private async Task SelectNode(string id)
+    {
+        Ui.MeshSelectedId = id;
+        if (!string.Equals(id, "GATEWAY", StringComparison.OrdinalIgnoreCase))
+            Ui.HistoryMac = id;
+        await Task.CompletedTask;
+    }
+
+    private async Task OnRouteKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+            await TraceRoute(Ui.RouteQuery);
+    }
+
+    private async Task TraceRoute(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return;
+
+        route = await Api.GetRouteAsync(query, Ui.MeshAlgorithm);
+        if (route is not null && !string.IsNullOrEmpty(route.Id))
+            Ui.MeshSelectedId = route.Id;
+
+        BuildRouteEdges();
+    }
+
+    private async Task SetDown(string id, bool down)
+    {
+        var (ok, text) = await Api.SetNodeDownAsync(id, down);
+        message = text;
+        messageOk = ok;
+        await RefreshAsync();
+    }
+
+    private async Task RunReachability()
+    {
+        reach = await Api.GetReachabilityAsync(Ui.Subnet);
+    }
+
+    private void SetRangeToLastHours(int hours)
+    {
+        var now = DateTime.Now;
+        Ui.HistoryTo = now.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture);
+        Ui.HistoryFrom = now.AddHours(-hours).ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture);
+    }
+
+    private async Task QuickRange(int hours)
+    {
+        SetRangeToLastHours(hours);
+        await QueryHistory();
+    }
+
+    private async Task QueryHistory()
+    {
+        if (!DateTime.TryParse(Ui.HistoryFrom, CultureInfo.InvariantCulture, DateTimeStyles.None, out var fromTime)
+            || !DateTime.TryParse(Ui.HistoryTo, CultureInfo.InvariantCulture, DateTimeStyles.None, out var toTime))
+        {
+            message = "Please choose a valid From and To time.";
+            messageOk = false;
+            return;
+        }
+
+        var start = new DateTimeOffset(DateTime.SpecifyKind(fromTime, DateTimeKind.Local));
+        var end = new DateTimeOffset(DateTime.SpecifyKind(toTime, DateTimeKind.Local));
+
+        if (start > end)
+        {
+            message = "The From time must be before the To time.";
+            messageOk = false;
+            return;
+        }
+
+        hist = await Api.QueryHistoryRangeAsync(Ui.HistoryMac, start, end, 200);
+        if (hist is null)
+        {
+            message = "The API could not run that query.";
+            messageOk = false;
+        }
+    }
+
+    private async Task RunBenchmark(int n)
+    {
+        bench = await Api.RunBenchmarkAsync(n);
+    }
+
+    public void Dispose()
+    {
+        timer?.Dispose();
+    }
+}
